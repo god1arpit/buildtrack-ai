@@ -1,32 +1,44 @@
 import React from "react";
-import { X, Calendar, User } from "lucide-react";
+import { X, Calendar, User, PlayCircle } from "lucide-react";
 import { formatDate } from "../utils/formatters";
 
 export const PhotoModal = ({ photo, onClose }) => {
   if (!photo) return null;
+
+  const isVideo = photo.mediaType === "video" || photo.imageUrl?.match(/\.(mp4|mov|avi|mkv)$/i);
 
   return (
     <div className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-md flex items-center justify-center p-4">
       <div className="bg-zinc-900 border border-zinc-800 rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl relative">
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 p-2 rounded-full bg-zinc-950/80 text-white hover:bg-zinc-800 transition-colors"
+          className="absolute top-4 right-4 z-20 p-2 rounded-full bg-zinc-950/80 text-white hover:bg-zinc-800 transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
 
         <div className="max-h-[65vh] bg-black flex items-center justify-center overflow-hidden">
-          <img
-            src={photo.imageUrl}
-            alt={photo.description || "Site Photo"}
-            className="w-full h-full object-contain max-h-[65vh]"
-          />
+          {isVideo ? (
+            <video
+              src={photo.imageUrl}
+              controls
+              autoPlay
+              className="w-full h-full max-h-[65vh]"
+            />
+          ) : (
+            <img
+              src={photo.imageUrl}
+              alt={photo.description || "Site Photo"}
+              className="w-full h-full object-contain max-h-[65vh]"
+            />
+          )}
         </div>
 
         <div className="p-5 sm:p-6 bg-zinc-900">
           <div className="flex flex-wrap items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-900/50 text-green-300 border border-green-700/40 uppercase">
-              {photo.category}
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-900/50 text-green-300 border border-green-700/40 uppercase flex items-center gap-1.5">
+              {isVideo ? <PlayCircle className="w-3 h-3" /> : null}
+              {isVideo ? "Video Report" : photo.category}
             </span>
             <div className="flex items-center gap-1 text-xs text-zinc-400">
               <Calendar className="w-3.5 h-3.5" />

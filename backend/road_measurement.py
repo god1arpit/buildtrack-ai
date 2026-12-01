@@ -368,6 +368,7 @@ def measure_road_and_annotate(
         "under_construction_pct": under_const_pct,
         "under_construction_area_sqm": under_const_area_sqm,
         "gsd_cm_per_px": round(gsd_cm, 2),
+        "road_mask_coverage_pct": round(float(np.count_nonzero(mask) / max(mask.size, 1) * 100.0), 2),
         "scale_method": scale_method,
         "length_is_approximate": True,
         "measurement_warning": (

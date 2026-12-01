@@ -202,6 +202,18 @@ export const resolveMediaUrl = (url) => {
   return url;
 };
 
+export const isMediaVideo = (url, file = null) => {
+  if (file && file.type?.startsWith("video/")) return true;
+  if (!url) return false;
+  return /\.(mp4|mov|avi|mkv|webm)$/i.test(url.split("?")[0]);
+};
+
+export const isMediaImage = (url, file = null) => {
+  if (file && file.type?.startsWith("image/")) return true;
+  if (!url) return false;
+  return /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(url.split("?")[0]);
+};
+
 // Express BuildTrack Base Client (port 5000)
 const api = axios.create({
   timeout: 30000,

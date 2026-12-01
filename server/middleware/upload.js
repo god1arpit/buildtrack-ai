@@ -23,19 +23,19 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = /jpeg|jpg|png|webp|gif|pdf/;
+  const allowedTypes = /jpeg|jpg|png|webp|gif|pdf|mp4|mov|avi|mkv/;
   const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
   const mimetype = allowedTypes.test(file.mimetype);
 
   if (extname && mimetype) {
     return cb(null, true);
   } else {
-    cb(new Error("Only images (jpeg, jpg, png, webp, gif) and PDFs are allowed!"));
+    cb(new Error("Only images, PDFs, and videos (mp4, mov, avi, mkv) are allowed!"));
   }
 };
 
 export const upload = multer({
   storage: storage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB for videos
   fileFilter: fileFilter,
 });

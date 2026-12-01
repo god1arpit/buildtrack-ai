@@ -9,7 +9,8 @@ import api, {
   fetchAIPrediction,
   fetchAIReports,
   createAIReport,
-  resolveMediaUrl
+  resolveMediaUrl,
+  isMediaVideo
 } from "../../api/api";
 import { compressImageForUpload } from "../../utils/imageCompressor";
 import {
@@ -121,7 +122,7 @@ export const BuilderAIWorkflow = () => {
 
     try {
       setIsProcessing(true);
-      file = await compressImageForUpload(file);
+      if (!file.type.startsWith("video/")) file = await compressImageForUpload(file);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", knownRoadWidth || 7.0);
@@ -242,7 +243,7 @@ export const BuilderAIWorkflow = () => {
     try {
       setIsMeasuring(true);
       setMeasureError(null);
-      file = await compressImageForUpload(file);
+      if (!file.type.startsWith("video/")) file = await compressImageForUpload(file);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", knownRoadWidth || 7.0);
@@ -727,17 +728,17 @@ export const BuilderAIWorkflow = () => {
               {/* Media Selection */}
               <div className="pt-1">
                 <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  Drone Orthomosaic or Construction Image
+                  Road Image or Video Clip
                 </label>
                 <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-zinc-700 hover:border-zinc-500/60 rounded-2xl cursor-pointer bg-zinc-950/60 transition group text-center">
                   <UploadCloud className="w-8 h-8 text-zinc-500 group-hover:text-zinc-400 transition mb-2" />
                   <span className="text-xs font-semibold text-zinc-200">
-                    {measureFile ? measureFile.name : "Click or drop road image"}
+                    {measureFile ? measureFile.name : "Click or select a road image/video"}
                   </span>
-                  <span className="text-[10px] text-zinc-500 mt-1">Supports High-Res JPG, PNG, WebP up to 25MB</span>
+                  <span className="text-[10px] text-zinc-500 mt-1">JPG, PNG, WebP or MP4/MOV/AVI up to 25MB; videos sample 5 frames</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,video/mp4,video/quicktime,video/x-msvideo,video/webm,video/x-matroska"
                     onChange={(e) => {
                       const f = e.target.files[0];
                       if (f) {
@@ -834,6 +835,11 @@ export const BuilderAIWorkflow = () => {
                         }
                       }}
                     />
+                    {measureResult.video_analysis && (
+                      <div className="absolute top-3 right-3 bg-zinc-950/90 border border-zinc-700 rounded-lg px-3 py-1.5 text-[10px] text-white font-bold">
+                        Video scan · {measureResult.video_analysis.frames_analyzed} frames · {measureResult.video_analysis.duration_seconds ?? "—"} sec · mean mask {measureResult.video_analysis.mean_road_mask_coverage_pct ?? "—"}%
+                      </div>
+                    )}
                     <div className="absolute bottom-3 left-3 bg-zinc-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-zinc-700 text-[11px] font-mono text-zinc-200 flex items-center gap-2">
                       <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500" />
                       Green: Paved ({measureResult.measurements?.completed_length_m}m)
@@ -843,14 +849,14 @@ export const BuilderAIWorkflow = () => {
                   </div>
                 ) : measurePreview ? (
                   <div className="relative w-full">
-                    <img
-                      src={measurePreview}
-                      alt="Raw Input Preview"
-                      className="w-full h-[460px] object-cover opacity-75"
-                    />
-                    <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/40 backdrop-blur-sm">
+                    {measureFile?.type.startsWith("video/") ? (
+                      <video src={measurePreview} controls className="w-full h-[460px] object-contain bg-black" />
+                    ) : (
+                      <img src={measurePreview} alt="Raw Input Preview" className="w-full h-[460px] object-cover opacity-75" />
+                    )}
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-zinc-950/40 backdrop-blur-sm">
                       <span className="text-xs font-bold text-white bg-zinc-900/90 px-4 py-2 rounded-xl border border-zinc-700">
-                        Ready. Click "Execute AI Road Measurement & HUD" on the left
+                        {measureFile?.type.startsWith("video/") ? "Video selected · sampling 5 frames" : "Ready for road inspection"}
                       </span>
                     </div>
                   </div>
@@ -858,7 +864,7 @@ export const BuilderAIWorkflow = () => {
                   <div className="text-center p-8 text-zinc-500">
                     <Ruler className="w-12 h-12 mx-auto mb-2 opacity-30" />
                     <p className="text-xs font-semibold">No media selected yet</p>
-                    <p className="text-[11px] mt-1">Upload an image or pick a benchmark sample to measure</p>
+                    <p className="text-[11px] mt-1">Upload an image/video or pick a benchmark sample to inspect the road</p>
                   </div>
                 )}
               </div>
@@ -1126,10 +1132,10 @@ export const BuilderAIWorkflow = () => {
                   <span className="text-xs font-semibold text-zinc-200">
                     {uploadFile ? uploadFile.name : "Click or drag aerial imagery here"}
                   </span>
-                  <span className="text-[10px] text-zinc-500 mt-1">JPG, PNG, WebP or BMP image</span>
+                  <span className="text-[10px] text-zinc-500 mt-1">JPG, PNG, WebP, BMP or MP4/MOV/AVI/WebM video</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,video/mp4,video/quicktime,video/x-msvideo,video/webm,video/x-matroska"
                     onChange={(e) => {
                       const f = e.target.files[0];
                       if (f) {
@@ -1250,17 +1256,24 @@ export const BuilderAIWorkflow = () => {
                     }}
                   />
                   <div className="absolute top-3 right-3 bg-emerald-500 text-white font-black px-2.5 py-1 rounded-lg text-[10px]">
-                    ENGINEERING HUD · SCALED
+                    {latestInference.video_analysis
+                      ? `VIDEO SCAN · ${latestInference.video_analysis.frames_analyzed} FRAMES`
+                      : "ROAD HUD · IMAGE ESTIMATE"}
                   </div>
+                  {latestInference.video_analysis && (
+                    <div className="absolute bottom-3 left-3 right-3 bg-zinc-950/90 text-zinc-200 text-[11px] rounded-lg px-3 py-2">
+                      Road mask analyzed across sampled frames. HUD shows the middle frame; frames are not summed into total route length.
+                    </div>
+                  )}
                 </div>
               ) : uploadPreview ? (
-                <img
-                  src={uploadPreview}
-                  alt="Selected Preview"
-                  className="w-full h-96 object-cover opacity-70"
-                />
+                uploadFile?.type.startsWith("video/") ? (
+                  <video src={uploadPreview} controls className="w-full h-96 object-contain bg-black" />
+                ) : (
+                  <img src={uploadPreview} alt="Selected Preview" className="w-full h-96 object-cover opacity-70" />
+                )
               ) : (
-                <p className="text-xs text-zinc-500">Upload an image to see measured output & completion timeline</p>
+                <p className="text-xs text-zinc-500">Upload an image or video to see road inspection results</p>
               )}
             </div>
 

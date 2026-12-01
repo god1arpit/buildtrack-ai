@@ -92,6 +92,94 @@ def build_media_url(request: Optional[Request], relative_path: str) -> str:
     return f"{scheme}://{host}{relative_path}"
 
 
+def extract_video_samples(video_path: str, output_prefix: str, max_samples: int = 5):
+    """Save evenly spaced frames for clip-level road inspection."""
+    capture = cv2.VideoCapture(video_path)
+    if not capture.isOpened():
+        capture.release()
+        raise HTTPException(status_code=422, detail="Could not open this video file.")
+
+    frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+    if frame_count < 1:
+        capture.release()
+        raise HTTPException(status_code=422, detail="This video has no readable frames.")
+
+    sample_indices = np.unique(np.linspace(0, frame_count - 1, min(max_samples, frame_count), dtype=int))
+    paths = []
+    timestamps = []
+    try:
+        for sample_number, frame_index in enumerate(sample_indices):
+            capture.set(cv2.CAP_PROP_POS_FRAMES, int(frame_index))
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                continue
+            frame_path = f"{output_prefix}_{sample_number}.jpg"
+            if not cv2.imwrite(frame_path, frame):
+                continue
+            paths.append(frame_path)
+            timestamps.append(round(frame_index / fps, 2) if fps > 0 else None)
+    finally:
+        capture.release()
+
+    if not paths:
+        raise HTTPException(status_code=422, detail="Could not decode sample frames from this video.")
+    return paths, {
+        "frames_analyzed": len(paths),
+        "total_frames": frame_count,
+        "duration_seconds": round(frame_count / fps, 2) if fps > 0 else None,
+        "sample_timestamps_seconds": timestamps,
+        "length_note": "Frame detections are not summed into road length; use GPS trace or orthomosaic GSD for length.",
+    }
+
+
+def analyze_video_with_vision(video_path: str, output_path: str, total_road_km: float,
+                             known_road_width_m: float, gsd_m_per_px: Optional[float],
+                             road_threshold: float, request_id: str):
+    """Analyze spaced video frames; return the middle-frame overlay plus clip summary."""
+    frame_paths, summary = extract_video_samples(
+        video_path, os.path.join(PROCESSED_DIR, f"{request_id}_sample")
+    )
+    frame_results = []
+    temporary_outputs = []
+    try:
+        middle_index = len(frame_paths) // 2
+        for index, frame_path in enumerate(frame_paths):
+            frame_output = output_path if index == middle_index else os.path.join(
+                PROCESSED_DIR, f"{request_id}_sample_{index}_overlay.jpg"
+            )
+            if frame_output != output_path:
+                temporary_outputs.append(frame_output)
+            frame_results.append(vision_pipeline.process_media(
+                image_path=frame_path,
+                output_path=frame_output,
+                total_road_km=total_road_km,
+                known_road_width_m=known_road_width_m,
+                gsd_m_per_px=gsd_m_per_px,
+                road_threshold=road_threshold,
+            ))
+
+        representative = frame_results[middle_index]
+        coverages = [item.get("measurements", {}).get("road_mask_coverage_pct") for item in frame_results]
+        valid_coverages = [float(value) for value in coverages if value is not None]
+        summary["mean_road_mask_coverage_pct"] = round(sum(valid_coverages) / len(valid_coverages), 2) if valid_coverages else None
+        summary["frame_road_mask_coverage_pct"] = [round(value, 2) for value in valid_coverages]
+        progress_values = [float(item.get("progress_percentage", 0.0)) for item in frame_results]
+        mean_progress = sum(progress_values) / max(len(progress_values), 1)
+        representative["progress_percentage"] = round(mean_progress, 1)
+        representative["completed_km"] = round(total_road_km * mean_progress / 100.0, 2)
+        summary["mean_frame_progress_pct"] = round(mean_progress, 1)
+        representative["video_analysis"] = summary
+        return representative
+    finally:
+        for path in frame_paths + temporary_outputs:
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    logging.warning("Could not remove temporary video frame: %s", path)
+
+
 @app.get("/api/health")
 def health_check():
     return {"status": "healthy", "service": "BuildTrack AI Vision API", "version": app.version}
@@ -338,6 +426,8 @@ async def upload_and_process_media(
     video_extensions = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
     if file_ext not in image_extensions | video_extensions:
         raise HTTPException(status_code=415, detail="Upload a JPG, PNG, WebP image or supported video file.")
+    if file.size and file.size > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Upload is too large. Maximum size is 25 MB.")
 
     is_video = file_ext in video_extensions
     if media_type == "drone_video" and not is_video:
@@ -372,35 +462,23 @@ async def upload_and_process_media(
     with open(raw_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    # For videos, analyze the midpoint frame explicitly instead of passing the
-    # video container to an image reader (which previously produced synthetic output).
-    frame_path = None
-    analysis_path = raw_path
     try:
         if is_video:
-            capture = cv2.VideoCapture(raw_path)
-            frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-            if frame_count > 0:
-                capture.set(cv2.CAP_PROP_POS_FRAMES, frame_count // 2)
-            ok, frame = capture.read()
-            capture.release()
-            if not ok or frame is None:
-                raise HTTPException(status_code=422, detail="Could not read a frame from this video.")
-            frame_path = os.path.join(PROCESSED_DIR, f"{unique_id}_frame.jpg")
-            if not cv2.imwrite(frame_path, frame):
-                raise HTTPException(status_code=422, detail="Could not decode a frame from this video.")
-            analysis_path = frame_path
+            cv_result = analyze_video_with_vision(
+                raw_path, processed_path, project.total_road_length,
+                known_road_width_m, gsd_m_per_px, road_threshold, unique_id
+            )
         elif cv2.imread(raw_path) is None:
             raise HTTPException(status_code=422, detail="The uploaded image could not be decoded.")
-
-        cv_result = vision_pipeline.process_media(
-            image_path=analysis_path,
-            output_path=processed_path,
-            total_road_km=project.total_road_length,
-            known_road_width_m=known_road_width_m,
-            gsd_m_per_px=gsd_m_per_px,
-            road_threshold=road_threshold
-        )
+        else:
+            cv_result = vision_pipeline.process_media(
+                image_path=raw_path,
+                output_path=processed_path,
+                total_road_km=project.total_road_length,
+                known_road_width_m=known_road_width_m,
+                gsd_m_per_px=gsd_m_per_px,
+                road_threshold=road_threshold
+            )
     except HTTPException:
         if os.path.exists(raw_path):
             os.remove(raw_path)
@@ -409,10 +487,6 @@ async def upload_and_process_media(
         if os.path.exists(raw_path):
             os.remove(raw_path)
         raise HTTPException(status_code=422, detail=str(error)) from error
-    finally:
-        if frame_path and os.path.exists(frame_path):
-            os.remove(frame_path)
-
     # 1. Save Media Upload Record
     media_rec = MediaUpload(
         id=unique_id,
@@ -489,6 +563,7 @@ async def upload_and_process_media(
         "relative_raw_url": f"/static/uploads/{raw_filename}",
         "cv_analytics": cv_result,
         "measurements": cv_result.get("measurements", {}),
+        "video_analysis": cv_result.get("video_analysis"),
         "prediction": pred_data
     }
 
@@ -553,31 +628,19 @@ async def measure_road_endpoint(
     del payload
     gc.collect()
 
-    frame_path = None
-    analysis_path = raw_path
+    is_video = file_ext in video_extensions
     try:
-        if file_ext in video_extensions:
-            capture = cv2.VideoCapture(raw_path)
-            frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
-            if frame_count > 0:
-                capture.set(cv2.CAP_PROP_POS_FRAMES, frame_count // 2)
-            ok, frame = capture.read()
-            capture.release()
-            if not ok or frame is None:
-                raise HTTPException(status_code=422, detail="Could not read a frame from this video.")
-            frame_path = os.path.join(PROCESSED_DIR, f"{unique_id}_measure_frame.jpg")
-            if not cv2.imwrite(frame_path, frame):
-                raise HTTPException(status_code=422, detail="Could not decode a frame from this video.")
-            analysis_path = frame_path
-
-        cv_result = vision_pipeline.process_media(
-            image_path=analysis_path,
-            output_path=processed_path,
-            total_road_km=0.0,
-            known_road_width_m=width_m,
-            gsd_m_per_px=gsd_val,
-            road_threshold=thresh
-        )
+        if is_video:
+            cv_result = analyze_video_with_vision(raw_path, processed_path, 0.0, width_m, gsd_val, thresh, unique_id)
+        else:
+            cv_result = vision_pipeline.process_media(
+                image_path=raw_path,
+                output_path=processed_path,
+                total_road_km=0.0,
+                known_road_width_m=width_m,
+                gsd_m_per_px=gsd_val,
+                road_threshold=thresh
+            )
 
         meas = cv_result.get("measurements", {}) if cv_result else {}
         under_m = float(meas.get("under_construction_length_m", 0.0))
@@ -604,6 +667,7 @@ async def measure_road_endpoint(
             "relative_raw_url": f"/static/uploads/{raw_filename}",
             "measurements": meas,
             "cv_analytics": cv_result,
+            "video_analysis": cv_result.get("video_analysis"),
             "prediction": pred_data,
             "calibration": {
                 "known_road_width_m": width_m,
@@ -627,11 +691,6 @@ async def measure_road_endpoint(
                 pass
         raise HTTPException(status_code=500, detail=f"Measurement failed: {e}")
     finally:
-        if frame_path and os.path.exists(frame_path):
-            try:
-                os.remove(frame_path)
-            except Exception:
-                pass
         gc.collect()
 
 # -------------------------------------------------------------

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import api from "../../api/api";
-import { Camera, ArrowLeft, Upload } from "lucide-react";
+import api, { resolveMediaUrl } from "../../api/api";
+import { Camera, ArrowLeft, Upload, PlayCircle, FileImage } from "lucide-react";
 
 export const UploadPhotosPage = () => {
   const [searchParams] = useSearchParams();
@@ -10,9 +10,13 @@ export const UploadPhotosPage = () => {
   const [selectedProjectId, setSelectedProjectId] = useState(searchParams.get("projectId") || "");
   const [category, setCategory] = useState("progress");
   const [description, setDescription] = useState("");
-  const [imageUrl, setImageUrl] = useState("https://images.unsplash.com/photo-1541888946425-d0fbb18086f6?w=800&auto=format&fit=crop&q=80");
+  const [imageUrl, setImageUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [uploaded, setUploaded] = useState(false);
+  const [file, setFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+
+  const isVideo = previewUrl?.match(/\.(mp4|mov|avi|mkv)$/i) || file?.type.startsWith("video/");
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -29,24 +33,43 @@ export const UploadPhotosPage = () => {
     fetchProjects();
   }, []);
 
+  const handleFileChange = (e) => {
+    const selectedFile = e.target.files[0];
+    if (selectedFile) {
+      setFile(selectedFile);
+      setPreviewUrl(URL.createObjectURL(selectedFile));
+      setImageUrl(""); // Clear URL input if file is selected
+    }
+  };
+
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!imageUrl) return;
+    if (!imageUrl && !file) return;
 
     try {
       setLoading(true);
-      await api.post("/photos", {
-        projectId: selectedProjectId,
-        category,
-        description,
-        imageUrl,
-        date: new Date().toISOString().split("T")[0],
+      
+      const formData = new FormData();
+      formData.append("projectId", selectedProjectId);
+      formData.append("category", category);
+      formData.append("description", description);
+      formData.append("date", new Date().toISOString().split("T")[0]);
+      
+      if (file) {
+        formData.append("photo", file);
+      } else {
+        formData.append("imageUrl", imageUrl);
+      }
+
+      await api.post("/photos", formData, {
+        headers: { "Content-Type": "multipart/form-data" }
       });
+      
       setUploaded(true);
       setTimeout(() => navigate("/supervisor"), 1500);
     } catch (e) {
       console.error(e);
-      alert("Failed to upload photo");
+      alert("Failed to upload media");
     } finally {
       setLoading(false);
     }
@@ -68,12 +91,12 @@ export const UploadPhotosPage = () => {
             <Camera className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white">Upload Site Photo</h1>
-            <p className="text-zinc-400">Capture visual evidence of site progress & materials</p>
+            <h1 className="text-xl font-bold text-white">Upload Site Media</h1>
+            <p className="text-zinc-400">Capture photos or videos of site progress</p>
           </div>
         </div>
 
-        {/* AI Computer Vision Prompt Banner */}
+        {/* ... (AI Banner remains same) */}
         <div className="p-3.5 bg-zinc-950 border border-emerald-900/50 rounded-2xl flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="p-1.5 rounded-lg bg-green-800 text-white font-bold">
@@ -108,7 +131,7 @@ export const UploadPhotosPage = () => {
           </div>
 
           <div>
-            <label className="block text-zinc-300 font-semibold mb-1">Photo Category</label>
+            <label className="block text-zinc-300 font-semibold mb-1">Category</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
@@ -121,31 +144,68 @@ export const UploadPhotosPage = () => {
             </select>
           </div>
 
-          <div>
-            <label className="block text-zinc-300 font-semibold mb-1">Photo URL / File Preview</label>
-            <input
-              type="text"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
-              placeholder="https://..."
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-zinc-300 font-semibold mb-1">Upload File (Photo/Video)</label>
+              <div className="relative group">
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={handleFileChange}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                />
+                <div className="w-full bg-zinc-950 border-2 border-dashed border-zinc-800 group-hover:border-green-700 rounded-xl px-3 py-6 text-center transition-colors">
+                  <Upload className="w-6 h-6 mx-auto mb-2 text-zinc-500 group-hover:text-green-500" />
+                  <span className="text-zinc-400 group-hover:text-zinc-200">
+                    {file ? file.name : "Tap to Select File"}
+                  </span>
+                </div>
+              </div>
+            </div>
+            
+            <div className="flex flex-col">
+              <label className="block text-zinc-300 font-semibold mb-1">Or paste Media URL</label>
+              <input
+                type="text"
+                value={imageUrl}
+                onChange={(e) => {
+                  setImageUrl(e.target.value);
+                  setPreviewUrl(e.target.value);
+                  setFile(null);
+                }}
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white mt-auto"
+                placeholder="https://..."
+              />
+            </div>
           </div>
 
-          {imageUrl && (
-            <div className="h-44 rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800">
-              <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
+          {previewUrl && (
+            <div className="h-56 rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800 flex items-center justify-center relative">
+              {isVideo ? (
+                <div className="relative w-full h-full">
+                  <video src={previewUrl} className="w-full h-full object-cover" muted />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                    <PlayCircle className="w-12 h-12 text-white opacity-80" />
+                  </div>
+                </div>
+              ) : (
+                <img src={previewUrl} alt="Preview" className="w-full h-full object-cover" />
+              )}
+              <div className="absolute top-2 right-2 px-2 py-1 bg-black/60 rounded-lg text-[10px] font-bold uppercase text-white flex items-center gap-1">
+                {isVideo ? <PlayCircle className="w-3 h-3" /> : <FileImage className="w-3 h-3" />}
+                {isVideo ? "Video" : "Photo"}
+              </div>
             </div>
           )}
 
           <div>
-            <label className="block text-zinc-300 font-semibold mb-1">Photo Notes / Description</label>
+            <label className="block text-zinc-300 font-semibold mb-1">Notes / Description</label>
             <input
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
-              placeholder="e.g. North wall brick masonry completed up to lintel beam level."
+              placeholder="e.g. Video showing road leveling progress."
             />
           </div>
 
@@ -155,7 +215,7 @@ export const UploadPhotosPage = () => {
             className="w-full py-3.5 bg-green-800 hover:bg-green-700 text-white font-bold rounded-2xl text-sm shadow-xl shadow-green-900/20 flex items-center justify-center gap-2"
           >
             <Upload className="w-4 h-4" />
-            {loading ? "Uploading..." : uploaded ? "Uploaded Successfully! ✓" : "SAVE SITE PHOTO"}
+            {loading ? "Uploading Large Media..." : uploaded ? "Uploaded Successfully! ✓" : "SAVE SITE MEDIA"}
           </button>
         </form>
       </div>
