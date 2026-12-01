@@ -23,14 +23,15 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = /jpeg|jpg|png|webp|gif|pdf|mp4|mov|avi|mkv/;
-  const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = allowedTypes.test(file.mimetype);
+  const allowedExt = /\.(jpeg|jpg|png|webp|gif|pdf|mp4|mov|avi|mkv|webm)$/i;
+  const allowedMime = /^(image\/(jpeg|jpg|png|webp|gif)|application\/pdf|video\/(mp4|quicktime|x-msvideo|x-matroska|matroska|webm))$/i;
+  const extname = allowedExt.test(path.extname(file.originalname).toLowerCase());
+  const mimetype = allowedMime.test(file.mimetype);
 
   if (extname && mimetype) {
     return cb(null, true);
   } else {
-    cb(new Error("Only images, PDFs, and videos (mp4, mov, avi, mkv) are allowed!"));
+    cb(new Error("Only images, PDFs, and videos (mp4, mov, avi, mkv, webm) are allowed!"));
   }
 };
 

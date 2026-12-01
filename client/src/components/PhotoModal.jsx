@@ -1,11 +1,13 @@
 import React from "react";
 import { X, Calendar, User, PlayCircle } from "lucide-react";
 import { formatDate } from "../utils/formatters";
+import { resolveMediaUrl, isMediaVideo } from "../api/api";
 
 export const PhotoModal = ({ photo, onClose }) => {
   if (!photo) return null;
 
-  const isVideo = photo.mediaType === "video" || photo.imageUrl?.match(/\.(mp4|mov|avi|mkv)$/i);
+  const mediaUrl = resolveMediaUrl(photo.imageUrl);
+  const isVideo = photo.mediaType === "video" || isMediaVideo(photo.imageUrl);
 
   return (
     <div className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-md flex items-center justify-center p-4">
@@ -20,14 +22,14 @@ export const PhotoModal = ({ photo, onClose }) => {
         <div className="max-h-[65vh] bg-black flex items-center justify-center overflow-hidden">
           {isVideo ? (
             <video
-              src={photo.imageUrl}
+              src={mediaUrl}
               controls
               autoPlay
               className="w-full h-full max-h-[65vh]"
             />
           ) : (
             <img
-              src={photo.imageUrl}
+              src={mediaUrl}
               alt={photo.description || "Site Photo"}
               className="w-full h-full object-contain max-h-[65vh]"
             />

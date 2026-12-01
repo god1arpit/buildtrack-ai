@@ -138,7 +138,9 @@ export const SupervisorAIWorkflow = () => {
       setError(null);
       setSyncedSuccess(false);
 
-      const file = await compressImageForUpload(selectedFile);
+      const file = selectedFile.type?.startsWith("video/")
+        ? selectedFile
+        : await compressImageForUpload(selectedFile);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", (knownRoadWidth || 7.0).toString());
@@ -439,6 +441,11 @@ export const SupervisorAIWorkflow = () => {
                   <div className="absolute top-3 left-3 bg-zinc-950/80 backdrop-blur-md px-2.5 py-1 rounded-lg border border-zinc-700 text-[10px] font-mono font-bold text-green-400">
                     CV PIPELINE: ACTIVE
                   </div>
+                  {cvResult.video_analysis && (
+                    <div className="absolute top-3 right-3 bg-zinc-950/90 border border-zinc-700 rounded-lg px-2.5 py-1 text-[10px] text-white font-bold">
+                      Video scan · {cvResult.video_analysis.frames_analyzed} frames · {cvResult.video_analysis.duration_seconds ?? "—"} sec
+                    </div>
+                  )}
                   <div className="absolute bottom-3 right-3 bg-zinc-950/80 backdrop-blur-md px-2.5 py-1 rounded-lg border border-zinc-700 text-[10px] font-mono text-zinc-300">
                     Segmentation: {cvResult.cv_analytics?.progress_percentage}% Paved in Frame
                   </div>
@@ -454,7 +461,7 @@ export const SupervisorAIWorkflow = () => {
                       className="w-full h-80 object-cover opacity-80"
                     />
                   )}
-                  <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/40 backdrop-blur-sm">
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-zinc-950/40 backdrop-blur-sm">
                     <span className="text-xs font-bold text-white bg-zinc-900/90 px-4 py-2 rounded-xl border border-zinc-700">
                       Ready for Analysis. Click "Execute Computer Vision Inference"
                     </span>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
-import api from "../../api/api";
+import api, { resolveMediaUrl, isMediaVideo } from "../../api/api";
 import { PhotoModal } from "../../components/PhotoModal";
-import { Camera, Calendar, Filter } from "lucide-react";
+import { Camera, Calendar, Filter, PlayCircle } from "lucide-react";
 import { formatDate } from "../../utils/formatters";
 
 export const PhotosPage = () => {
@@ -87,30 +87,47 @@ export const PhotosPage = () => {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-        {photos.map((photo) => (
-          <div
-            key={photo._id}
-            onClick={() => setActivePhoto(photo)}
-            className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden group cursor-pointer hover:border-green-700/60 transition-all shadow-lg flex flex-col justify-between"
-          >
-            <div className="h-44 overflow-hidden bg-zinc-950 relative">
-              <img
-                src={photo.imageUrl}
-                alt={photo.description || "Site Photo"}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-              />
-              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-950/80 text-green-400 backdrop-blur-sm border border-zinc-700">
-                {photo.category}
-              </span>
-            </div>
+        {photos.map((photo) => {
+          const mediaUrl = resolveMediaUrl(photo.imageUrl);
+          const isVideo = photo.mediaType === "video" || isMediaVideo(photo.imageUrl);
+          return (
+            <div
+              key={photo._id}
+              onClick={() => setActivePhoto(photo)}
+              className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden group cursor-pointer hover:border-green-700/60 transition-all shadow-lg flex flex-col justify-between"
+            >
+              <div className="h-44 overflow-hidden bg-zinc-950 relative">
+                {isVideo ? (
+                  <>
+                    <video
+                      src={mediaUrl}
+                      muted
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                      <PlayCircle className="w-10 h-10 text-white/90" />
+                    </div>
+                  </>
+                ) : (
+                  <img
+                    src={mediaUrl}
+                    alt={photo.description || "Site Photo"}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                )}
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-zinc-950/80 text-green-400 backdrop-blur-sm border border-zinc-700">
+                  {isVideo ? "Video" : photo.category}
+                </span>
+              </div>
 
-            <div className="p-3 text-xs space-y-1">
-              <span className="font-bold text-white block truncate">{photo.projectId?.name}</span>
-              <p className="text-zinc-300 line-clamp-2 text-[11px]">{photo.description || "No description provided."}</p>
-              <span className="text-[10px] text-zinc-500 block pt-1">{formatDate(photo.date)}</span>
+              <div className="p-3 text-xs space-y-1">
+                <span className="font-bold text-white block truncate">{photo.projectId?.name}</span>
+                <p className="text-zinc-300 line-clamp-2 text-[11px]">{photo.description || "No description provided."}</p>
+                <span className="text-[10px] text-zinc-500 block pt-1">{formatDate(photo.date)}</span>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {activePhoto && <PhotoModal photo={activePhoto} onClose={() => setActivePhoto(null)} />}

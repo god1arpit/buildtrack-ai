@@ -17,7 +17,7 @@ export const uploadPhoto = async (req, res, next) => {
       projectId,
       uploadedBy: req.user._id,
       imageUrl,
-      mediaType: imageUrl.match(/\.(mp4|mov|avi|mkv)$/i) ? "video" : "image",
+      mediaType: imageUrl.match(/\.(mp4|mov|avi|mkv|webm)$/i) ? "video" : "image",
       category: category || "progress",
       description: description || "",
       date: date || new Date().toISOString().split("T")[0],

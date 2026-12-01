@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import api, { resolveMediaUrl } from "../../api/api";
+import api, { isMediaVideo } from "../../api/api";
 import { Camera, ArrowLeft, Upload, PlayCircle, FileImage } from "lucide-react";
 
 export const UploadPhotosPage = () => {
@@ -16,7 +16,7 @@ export const UploadPhotosPage = () => {
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
 
-  const isVideo = previewUrl?.match(/\.(mp4|mov|avi|mkv)$/i) || file?.type.startsWith("video/");
+  const isVideo = isMediaVideo(previewUrl, file);
 
   useEffect(() => {
     const fetchProjects = async () => {
