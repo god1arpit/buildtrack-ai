@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import api from "../../api/api";
+import api, { resolveMediaUrl, isMediaVideo } from "../../api/api";
 import { ProgressBar } from "../../components/ProgressBar";
 import { PhotoModal } from "../../components/PhotoModal";
 import { AddWorkerModal } from "../../components/AddWorkerModal";
@@ -13,12 +13,13 @@ import {
   Calendar, 
   Camera, 
   Receipt, 
-  ClipboardList, 
+  ClipboardList,
   Sparkles,
   Plus,
   CheckCircle2,
   Clock,
-  ArrowLeft
+  ArrowLeft,
+  PlayCircle
 } from "lucide-react";
 import { formatCurrency, formatDate, getSkillColor, getStatusBadge } from "../../utils/formatters";
 
@@ -264,8 +265,22 @@ export const ProjectDetailPage = () => {
               onClick={() => setSelectedPhoto(p)}
               className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden group cursor-pointer hover:border-green-700/50 transition-all"
             >
-              <div className="h-40 overflow-hidden bg-zinc-950">
-                <img src={p.imageUrl} alt="Site" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+              <div className="h-40 overflow-hidden bg-zinc-950 relative">
+                {isMediaVideo(p.imageUrl) ? (
+                  <>
+                    <video
+                      src={resolveMediaUrl(p.imageUrl)}
+                      muted
+                      preload="metadata"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                      <PlayCircle className="w-10 h-10 text-white/90" />
+                    </div>
+                  </>
+                ) : (
+                  <img src={resolveMediaUrl(p.imageUrl)} alt="Site" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                )}
               </div>
               <div className="p-3 text-xs">
                 <span className="text-[10px] uppercase font-bold text-green-400 block">{p.category}</span>

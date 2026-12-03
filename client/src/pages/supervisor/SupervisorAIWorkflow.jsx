@@ -23,11 +23,15 @@ import {
 
 const describeInferenceError = (err) => {
   if (err.response?.data?.detail) return err.response.data.detail;
+  const aiUrl = getAiApiBaseUrl();
   if (err.code === "ERR_NETWORK") {
-    return `Cannot reach the AI service at ${getAiApiBaseUrl()}. Start the AI service on the computer, keep the phone on the same Wi-Fi, and set the computer's IP using the Wi-Fi button above.`;
+    if (aiUrl.includes("onrender.com") || aiUrl.startsWith("https://")) {
+      return `AI Cloud Service (${aiUrl}) is temporarily waking up or unreachable. Wait 15-30 seconds and click Execute again.`;
+    }
+    return `Cannot reach the AI service at ${aiUrl}. Start the AI service on the computer, keep the phone on the same Wi-Fi, and set the computer's IP using the Wi-Fi button above.`;
   }
   if (err.code === "ECONNABORTED") {
-    return "AI analysis timed out. Keep the AI service running and try a smaller image.";
+    return "AI analysis timed out. Wait a few seconds and try again with a smaller image or clip.";
   }
   return err.message || "AI Computer Vision processing failed.";
 };
@@ -52,21 +56,21 @@ export const SupervisorAIWorkflow = () => {
   const [syncedSuccess, setSyncedSuccess] = useState(false);
   const [roadBoundaryMode, setRoadBoundaryMode] = useState("strict");
 
-  // Sample drone images for instant one-click testing
+  // Sample road images for instant one-click testing
   const samplePresets = [
     {
-      name: "Highway Paving Drone View",
-      url: "https://images.unsplash.com/photo-1541888946425-d0fbb18086f6?w=1000&auto=format&fit=crop&q=80",
+      name: "Paved Asphalt Highway",
+      url: "/samples/highway-asphalt.jpg",
       type: "drone_image"
     },
     {
-      name: "Site Earthwork & Grading",
-      url: "https://images.unsplash.com/photo-1581094288338-2314dddb7ece?w=1000&auto=format&fit=crop&q=80",
+      name: "Highway Shoulder & Widening",
+      url: "/samples/highway-shoulder.jpg",
       type: "site_camera"
     },
     {
-      name: "Asphalt Compaction Sector",
-      url: "https://images.unsplash.com/photo-1504307651254-35680f356dfd?w=1000&auto=format&fit=crop&q=80",
+      name: "Gravel Sub-base Road",
+      url: "/samples/gravel-subgrade.jpg",
       type: "drone_image"
     }
   ];

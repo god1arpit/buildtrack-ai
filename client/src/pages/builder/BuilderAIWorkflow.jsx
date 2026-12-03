@@ -122,7 +122,7 @@ export const BuilderAIWorkflow = () => {
 
     try {
       setIsProcessing(true);
-      if (!file.type.startsWith("video/")) file = await compressImageForUpload(file);
+      if (!isMediaVideo(null, file)) file = await compressImageForUpload(file);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", knownRoadWidth || 7.0);
@@ -169,16 +169,16 @@ export const BuilderAIWorkflow = () => {
   // Sample presets for quick testing
   const samplePresets = [
     {
-      name: "Highway Orthomosaic Sector 4",
-      url: "https://images.unsplash.com/photo-1541888946425-d0fbb18086f6?w=1200&auto=format&fit=crop&q=80",
+      name: "Paved Asphalt Highway Sector",
+      url: "/samples/highway-asphalt.jpg",
       type: "drone_image",
       presetWidth: 7.0
     },
     {
-      name: "Overpass Grading & Paver Zone",
-      url: "https://images.unsplash.com/photo-1581094288338-2314dddb7ece?w=1200&auto=format&fit=crop&q=80",
+      name: "Highway Shoulder & Widening Zone",
+      url: "/samples/highway-shoulder.jpg",
       type: "site_camera",
-      presetWidth: 10.5
+      presetWidth: 7.0
     }
   ];
 
@@ -195,6 +195,7 @@ export const BuilderAIWorkflow = () => {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", preset.presetWidth || 7.0);
+      formData.append("road_threshold", roadBoundaryMode === "strict" ? "0.68" : "0.58");
       formData.append("project_id", selectedProjectId || "default");
 
       const res = await measureRoadUnderConstruction(formData);
@@ -218,19 +219,19 @@ export const BuilderAIWorkflow = () => {
 
   const measurePresets = [
     {
-      name: "Highway Under-Construction Ortho",
-      url: "https://images.unsplash.com/photo-1541888946425-d0fbb18086f6?w=1200&auto=format&fit=crop&q=80",
+      name: "Paved Asphalt Highway (7.0m)",
+      url: "/samples/highway-asphalt.jpg",
       presetWidth: 7.0
     },
     {
-      name: "Grading & Subgrade Earthwork Zone",
-      url: "https://images.unsplash.com/photo-1581094288338-2314dddb7ece?w=1200&auto=format&fit=crop&q=80",
-      presetWidth: 10.5
+      name: "Highway + Unpaved Shoulder (7.0m)",
+      url: "/samples/highway-shoulder.jpg",
+      presetWidth: 7.0
     },
     {
-      name: "Asphalt Compaction Corridor",
-      url: "https://images.unsplash.com/photo-1504307651254-35680f356dfd?w=1200&auto=format&fit=crop&q=80",
-      presetWidth: 7.0
+      name: "Gravel Sub-base Track (4.0m)",
+      url: "/samples/gravel-subgrade.jpg",
+      presetWidth: 4.0
     }
   ];
 
@@ -243,7 +244,7 @@ export const BuilderAIWorkflow = () => {
     try {
       setIsMeasuring(true);
       setMeasureError(null);
-      if (!file.type.startsWith("video/")) file = await compressImageForUpload(file);
+      if (!isMediaVideo(null, file)) file = await compressImageForUpload(file);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", knownRoadWidth || 7.0);
@@ -449,11 +450,11 @@ export const BuilderAIWorkflow = () => {
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-3xl font-black text-white font-mono">{knownRoadWidth || 7.0} m</span>
-                <span className="text-xs text-zinc-400">standard width</span>
+                <span className="text-xs text-amber-300">reference assumption</span>
               </div>
               <div className="flex items-center justify-between text-[11px] mt-3 font-semibold text-green-400">
-                <span>Standard Carriageway Calibrated</span>
-                <span className="text-zinc-400">GSD: ~2.8 cm/px</span>
+                <span>Scale uses this reference width</span>
+                <span className="text-amber-300">Perspective estimate</span>
               </div>
             </div>
 
@@ -630,7 +631,7 @@ export const BuilderAIWorkflow = () => {
               {/* Highway Standard Width Presets */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-zinc-300">
-                  Carriageway Design Width (Known Road Width)
+                  Reference road width for scale (enter a known width)
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
@@ -837,7 +838,7 @@ export const BuilderAIWorkflow = () => {
                     />
                     {measureResult.video_analysis && (
                       <div className="absolute top-3 right-3 bg-zinc-950/90 border border-zinc-700 rounded-lg px-3 py-1.5 text-[10px] text-white font-bold">
-                        Video scan · {measureResult.video_analysis.frames_analyzed} frames · {measureResult.video_analysis.duration_seconds ?? "—"} sec · mean mask {measureResult.video_analysis.mean_road_mask_coverage_pct ?? "—"}%
+                        Video scan · {measureResult.video_analysis.frames_analyzed} frames · {measureResult.video_analysis.duration_seconds ?? "—"} sec · road area/frame {measureResult.video_analysis.mean_road_mask_coverage_pct ?? "—"}%
                       </div>
                     )}
                     <div className="absolute bottom-3 left-3 bg-zinc-950/85 backdrop-blur-md px-3 py-1.5 rounded-xl border border-zinc-700 text-[11px] font-mono text-zinc-200 flex items-center gap-2">
@@ -849,14 +850,14 @@ export const BuilderAIWorkflow = () => {
                   </div>
                 ) : measurePreview ? (
                   <div className="relative w-full">
-                    {measureFile?.type.startsWith("video/") ? (
+                    {isMediaVideo(null, measureFile) ? (
                       <video src={measurePreview} controls className="w-full h-[460px] object-contain bg-black" />
                     ) : (
                       <img src={measurePreview} alt="Raw Input Preview" className="w-full h-[460px] object-cover opacity-75" />
                     )}
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-zinc-950/40 backdrop-blur-sm">
                       <span className="text-xs font-bold text-white bg-zinc-900/90 px-4 py-2 rounded-xl border border-zinc-700">
-                        {measureFile?.type.startsWith("video/") ? "Video selected · sampling 5 frames" : "Ready for road inspection"}
+                        {isMediaVideo(null, measureFile) ? "Video selected · sampling 5 frames" : "Ready for road inspection"}
                       </span>
                     </div>
                   </div>
@@ -912,7 +913,10 @@ export const BuilderAIWorkflow = () => {
                     <span className="text-xs text-zinc-400">average</span>
                   </div>
                   <div className="text-[11px] text-zinc-400 font-semibold mt-2">
-                    Min: {measureResult.measurements.min_width_m}m | Max: {measureResult.measurements.max_width_m}m (Design: {measureResult.measurements.calibrated_road_width_m}m)
+                    Min: {measureResult.measurements.min_width_m}m | Max: {measureResult.measurements.max_width_m}m · Scale reference: {measureResult.measurements.calibrated_road_width_m}m
+                  </div>
+                  <div className="text-[11px] text-amber-300 mt-2 leading-relaxed">
+                    Approximate only. The width scale depends on the reference width above; perspective video/photo can distort it. Verify with a known site measurement or orthorectified image.
                   </div>
                 </div>
 
@@ -1262,12 +1266,12 @@ export const BuilderAIWorkflow = () => {
                   </div>
                   {latestInference.video_analysis && (
                     <div className="absolute bottom-3 left-3 right-3 bg-zinc-950/90 text-zinc-200 text-[11px] rounded-lg px-3 py-2">
-                      Road mask analyzed across sampled frames. HUD shows the middle frame; frames are not summed into total route length.
+                      Road area/frame is the share of pixels labeled as road, not model accuracy. HUD shows the middle sampled frame; frames are not summed into total route length.
                     </div>
                   )}
                 </div>
               ) : uploadPreview ? (
-                uploadFile?.type.startsWith("video/") ? (
+                isMediaVideo(null, uploadFile) ? (
                   <video src={uploadPreview} controls className="w-full h-96 object-contain bg-black" />
                 ) : (
                   <img src={uploadPreview} alt="Selected Preview" className="w-full h-96 object-cover opacity-70" />
@@ -1323,12 +1327,12 @@ export const BuilderAIWorkflow = () => {
                   </div>
 
                   <div className="p-3 bg-zinc-950 rounded-2xl border border-zinc-800">
-                    <span className="text-[10px] uppercase font-bold text-zinc-400 block">Road Width</span>
+                    <span className="text-[10px] uppercase font-bold text-zinc-400 block">Estimated Road Width</span>
                     <span className="text-lg font-black text-zinc-400 font-mono">
                       {latestInference.measurements.avg_width_m} m
                     </span>
                     <span className="text-[10px] text-zinc-400 block">
-                      Design: {latestInference.measurements.calibrated_road_width_m}m
+                      Scale reference: {latestInference.measurements.calibrated_road_width_m}m · approximate
                     </span>
                   </div>
 

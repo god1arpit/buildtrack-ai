@@ -164,11 +164,16 @@ def analyze_video_with_vision(video_path: str, output_path: str, total_road_km: 
         valid_coverages = [float(value) for value in coverages if value is not None]
         summary["mean_road_mask_coverage_pct"] = round(sum(valid_coverages) / len(valid_coverages), 2) if valid_coverages else None
         summary["frame_road_mask_coverage_pct"] = [round(value, 2) for value in valid_coverages]
+
+        # Clamp to the road scale: each frame only sees part of the corridor, so the
+        # honest clip estimate is the most complete frame, never a sum of frames.
         progress_values = [float(item.get("progress_percentage", 0.0)) for item in frame_results]
+        clip_progress = max(progress_values) if progress_values else 0.0
         mean_progress = sum(progress_values) / max(len(progress_values), 1)
-        representative["progress_percentage"] = round(mean_progress, 1)
-        representative["completed_km"] = round(total_road_km * mean_progress / 100.0, 2)
+        representative["progress_percentage"] = round(clip_progress, 1)
+        representative["completed_km"] = round(total_road_km * clip_progress / 100.0, 2)
         summary["mean_frame_progress_pct"] = round(mean_progress, 1)
+        summary["clip_progress_pct"] = round(clip_progress, 1)
         representative["video_analysis"] = summary
         return representative
     finally:
@@ -426,7 +431,10 @@ async def upload_and_process_media(
     video_extensions = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
     if file_ext not in image_extensions | video_extensions:
         raise HTTPException(status_code=415, detail="Upload a JPG, PNG, WebP image or supported video file.")
-    if file.size and file.size > 25 * 1024 * 1024:
+    if file_ext in video_extensions:
+        if file.size and file.size > 60 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Video is too large. Maximum size is 60 MB (about 30-60 seconds of footage).")
+    elif file.size and file.size > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Upload is too large. Maximum size is 25 MB.")
 
     is_video = file_ext in video_extensions
@@ -612,10 +620,10 @@ async def measure_road_endpoint(
     if file_ext not in image_extensions | video_extensions:
         raise HTTPException(status_code=415, detail="Upload a JPG, PNG, WebP image or supported video file.")
 
-    payload = await file.read(25 * 1024 * 1024 + 1)
-    if len(payload) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File is too large. Maximum size is 25 MB.")
-
+    # Stream to disk instead of buffering the whole upload in memory: videos can
+    # be ~60 MB and this service runs on a 512 MB memory tier.
+    is_video = file_ext in video_extensions
+    max_bytes = (60 if is_video else 25) * 1024 * 1024
     unique_id = str(uuid.uuid4())
     raw_filename = f"{unique_id}_measure_input{file_ext}"
     processed_filename = f"{unique_id}_measured_hud.jpg"
@@ -623,12 +631,29 @@ async def measure_road_endpoint(
     raw_path = os.path.join(UPLOAD_DIR, raw_filename)
     processed_path = os.path.join(PROCESSED_DIR, processed_filename)
 
-    with open(raw_path, "wb") as destination:
-        destination.write(payload)
-    del payload
+    bytes_written = 0
+    try:
+        with open(raw_path, "wb") as destination:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File is too large. Maximum size is {'60 MB for videos' if is_video else '25 MB'}."
+                    )
+                destination.write(chunk)
+    except HTTPException:
+        if os.path.exists(raw_path):
+            try:
+                os.remove(raw_path)
+            except OSError:
+                pass
+        raise
     gc.collect()
 
-    is_video = file_ext in video_extensions
     try:
         if is_video:
             cv_result = analyze_video_with_vision(raw_path, processed_path, 0.0, width_m, gsd_val, thresh, unique_id)

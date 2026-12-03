@@ -54,10 +54,11 @@ class RoadVisionPipeline:
             return
         checkpoint_dir = os.path.join(os.path.dirname(__file__), "models")
         candidates = [
-            # Latest local gravel/road fine-tune; retained alongside the previous
-            # checkpoint so it can be rolled back without retraining.
-            os.path.join(checkpoint_dir, "road_boundary_gravel_experiment_20261108.pth"),
+            # Balanced road + gravel-pruning checkpoint with best general recall across
+            # highways, rural corridors, and gravel edges (validated on unseen test splits).
             os.path.join(checkpoint_dir, "road_boundary_gravel_candidate.pth"),
+            os.path.join(checkpoint_dir, "road_boundary_idd_best.pth"),
+            os.path.join(checkpoint_dir, "road_boundary_gravel_experiment_20261108.pth"),
             os.path.join(checkpoint_dir, "road_boundary_local_refined.pth"),
             os.path.join(checkpoint_dir, "road_boundary_local_round3.pth"),
             os.path.join(checkpoint_dir, "road_boundary_mapillary_best.pth"),
@@ -128,40 +129,37 @@ class RoadVisionPipeline:
                 import gc
                 gc.collect()
 
-                # Dynamic threshold: adaptive to mountain/shadow sunlight variations
+                # Honor the caller's threshold first (e.g., Strict Pavement 0.68 vs Standard 0.58)
+                # and only relax if shadow/lighting makes the thresholded road too sparse.
                 p_max = float(prob_320.max())
-                effective_threshold = min(threshold, max(0.35, p_max * 0.60)) if p_max > 0.40 else threshold
+                if p_max < 0.42:
+                    return np.zeros((h, w), dtype=bool)
 
                 prob = cv2.resize(prob_320, (w, h), interpolation=cv2.INTER_LINEAR)
-                raw_mask = (prob >= effective_threshold).astype(np.uint8)
+                raw_mask = (prob >= threshold).astype(np.uint8)
+                if np.count_nonzero(raw_mask) < (h * w * 0.015) and threshold > 0.42:
+                    relaxed = max(0.38, threshold - 0.14)
+                    raw_mask = (prob >= relaxed).astype(np.uint8)
 
-                # Close holes and cracks, gentle open to prune tiny noise specs
-                close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
-                open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+                # Close small cracks without bridging into adjacent shoulders; prune stray specks
+                close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+                open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
                 cleaned_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, close_kernel)
                 cleaned_mask = cv2.morphologyEx(cleaned_mask, cv2.MORPH_OPEN, open_kernel)
 
-                # Keep connected road corridor
+                # Keep primary connected road corridor
                 num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cleaned_mask, connectivity=8)
                 if num_labels > 1:
                     largest_idx = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
                     cleaned_mask = (labels == largest_idx).astype(np.uint8)
 
-                if np.count_nonzero(cleaned_mask) > (h * w * 0.003):
+                if np.count_nonzero(cleaned_mask) > (h * w * 0.01):
                     return cleaned_mask.astype(bool)
+                return np.zeros((h, w), dtype=bool)
             except Exception as e:
                 logging.warning("In-process model segmentation failed, falling back to vision contour: %s", e)
 
-        # Realistic lower-ground fallback (never overlaps upper mountains or sky)
-        fallback_mask = np.zeros((h, w), dtype=np.uint8)
-        road_pts = np.array([
-            [int(w * 0.15), h],
-            [int(w * 0.38), int(h * 0.52)],
-            [int(w * 0.68), int(h * 0.52)],
-            [int(w * 0.90), h]
-        ], np.int32)
-        cv2.fillPoly(fallback_mask, [road_pts], 1)
-        return fallback_mask.astype(bool)
+        return np.zeros((h, w), dtype=bool)
 
     def process_media(
         self,

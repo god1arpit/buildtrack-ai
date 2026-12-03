@@ -5,8 +5,11 @@ export const uploadPhoto = async (req, res, next) => {
     const { projectId, category, description, date } = req.body;
     let imageUrl = req.body.imageUrl;
 
-    if (req.file) {
-      imageUrl = `/uploads/${req.file.filename}`;
+    // upload.fields() groups files by field name; accept both "photo" (current
+    // supervisor page) and "image" (legacy clients).
+    const uploadedFile = req.file || req.files?.photo?.[0] || req.files?.image?.[0];
+    if (uploadedFile) {
+      imageUrl = `/uploads/${uploadedFile.filename}`;
     }
 
     if (!projectId || !imageUrl) {

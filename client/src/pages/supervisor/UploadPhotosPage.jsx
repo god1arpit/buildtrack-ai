@@ -15,6 +15,7 @@ export const UploadPhotosPage = () => {
   const [uploaded, setUploaded] = useState(false);
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
+  const [error, setError] = useState("");
 
   const isVideo = isMediaVideo(previewUrl, file);
 
@@ -33,28 +34,46 @@ export const UploadPhotosPage = () => {
     fetchProjects();
   }, []);
 
+  // Revoke blob object URLs so large video previews don't leak memory.
+  useEffect(() => {
+    return () => {
+      if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const handleFileChange = (e) => {
     const selectedFile = e.target.files[0];
-    if (selectedFile) {
-      setFile(selectedFile);
-      setPreviewUrl(URL.createObjectURL(selectedFile));
-      setImageUrl(""); // Clear URL input if file is selected
+    if (!selectedFile) return;
+    if (selectedFile.size > 50 * 1024 * 1024) {
+      setError(`"${selectedFile.name}" is ${(selectedFile.size / (1024 * 1024)).toFixed(0)} MB. Maximum upload size is 50 MB — trim the video or share a link instead.`);
+      e.target.value = "";
+      return;
     }
+    setError("");
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
+    setFile(selectedFile);
+    setPreviewUrl(URL.createObjectURL(selectedFile));
+    setImageUrl(""); // Clear URL input if file is selected
   };
 
   const handleUpload = async (e) => {
     e.preventDefault();
     if (!imageUrl && !file) return;
+    if (!selectedProjectId) {
+      setError("Select a construction site first.");
+      return;
+    }
 
     try {
       setLoading(true);
-      
+      setError("");
+
       const formData = new FormData();
       formData.append("projectId", selectedProjectId);
       formData.append("category", category);
       formData.append("description", description);
       formData.append("date", new Date().toISOString().split("T")[0]);
-      
+
       if (file) {
         formData.append("photo", file);
       } else {
@@ -62,14 +81,20 @@ export const UploadPhotosPage = () => {
       }
 
       await api.post("/photos", formData, {
-        headers: { "Content-Type": "multipart/form-data" }
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 120000, // large videos need more than the default 30s
       });
-      
+
       setUploaded(true);
       setTimeout(() => navigate("/supervisor"), 1500);
-    } catch (e) {
-      console.error(e);
-      alert("Failed to upload media");
+    } catch (err) {
+      console.error(err);
+      const detail = err.response?.data?.message || err.message;
+      setError(
+        err.code === "ERR_NETWORK"
+          ? "Upload timed out or lost connection. Try a smaller file or check the server."
+          : `Failed to upload media: ${detail}`
+      );
     } finally {
       setLoading(false);
     }
@@ -117,6 +142,11 @@ export const UploadPhotosPage = () => {
         </div>
 
         <form onSubmit={handleUpload} className="space-y-4">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] font-semibold">
+              {error}
+            </div>
+          )}
           <div>
             <label className="block text-zinc-300 font-semibold mb-1">Select Construction Site</label>
             <select
