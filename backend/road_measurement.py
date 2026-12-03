@@ -100,9 +100,9 @@ def _fit_perspective_width_model(
 
     ys_all, ws_all = [], []
     ys_unclipped, ws_unclipped = [], []
-    y_start = int(y_min + span_y * 0.06)
-    y_end = int(y_max - span_y * 0.05)
-    step = max(2, (y_end - y_start) // 32)
+    y_start = int(y_min + span_y * 0.03)
+    y_end = int(y_max - span_y * 0.04)
+    step = max(2, (y_end - y_start) // 64)
 
     for y in range(y_start, max(y_start + 1, y_end), step):
         s, e, span_len = _contiguous_span(binary[y, :])
@@ -113,11 +113,11 @@ def _fit_perspective_width_model(
                 ys_unclipped.append(float(y))
                 ws_unclipped.append(float(span_len))
 
-    use_unclipped = len(ys_unclipped) >= 5
+    use_unclipped = len(ys_unclipped) >= 4
     ys_arr = np.array(ys_unclipped if use_unclipped else ys_all)
     ws_arr = np.array(ws_unclipped if use_unclipped else ws_all)
 
-    if len(ys_arr) < 5:
+    if len(ys_arr) < 4:
         return False, 0.0, 0.0, 18.0
 
     q = max(2, len(ws_arr) // 4)
@@ -225,14 +225,19 @@ def classify_road_surface(
     # Signal 1: Brown/tan/clay soil & sandy shoulders
     is_soil = (hue >= 8) & (hue <= 32) & (sat > 55) & (val > 65) & road_mask
 
-    # Signal 2: Coarse loose gravel / WMM aggregate via DoG pebble texture
+    # Signal 2: Dusty beige/tan mud or earth tracks (lower saturation than wet clay)
+    b, _, r = cv2.split(image.astype(np.int16))
+    rb_diff = r - b
+    is_dusty_earth = (hue >= 6) & (hue <= 28) & (sat >= 16) & (val >= 128) & (rb_diff >= 12) & road_mask
+
+    # Signal 3: Coarse loose gravel / WMM aggregate via DoG pebble texture
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
     b5 = cv2.GaussianBlur(gray, (5, 5), 0)
     b21 = cv2.GaussianBlur(gray, (21, 21), 0)
     dog_energy = cv2.blur(np.abs(b5 - b21), (15, 15))
     is_coarse_gravel = (dog_energy >= 5.3) & (sat < 30) & road_mask
 
-    raw_unpaved = (is_soil | is_coarse_gravel).astype(np.uint8)
+    raw_unpaved = (is_soil | is_dusty_earth | is_coarse_gravel).astype(np.uint8)
     open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
     close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
     under_const_clean = cv2.morphologyEx(raw_unpaved, cv2.MORPH_OPEN, open_kernel)
@@ -333,15 +338,11 @@ def measure_road_and_annotate(
     paved_mask, under_const_mask, under_const_ratio = classify_road_surface(image, binary_mask, centerline)
 
     # 3. Measure Width Profile along Cross-Sections (contiguous corridor span)
-    measured_widths_m: List[float] = []
     unclipped_widths_m: List[float] = []
+    flat_widths_m: List[float] = []
     point_widths_m: List[float] = []
-    width_callouts = []
-    sample_indices = {
-        int(len(centerline) * 0.20),
-        int(len(centerline) * 0.50),
-        int(len(centerline) * 0.80),
-    }
+    unclipped_callouts = []
+    all_callouts = []
 
     for idx, (cx, cy) in enumerate(centerline):
         if is_vertical_corridor:
@@ -349,37 +350,55 @@ def measure_road_and_annotate(
             if width_px > 5:
                 is_clipped = (s <= 2 or e >= w - 3)
                 if is_perspective:
-                    exp_w = _expected_width_px(cy)
-                    # Perspective-normalized physical width preserves real local widening/narrowing
-                    raw_m = known_road_width_m * (width_px / exp_w)
-                    width_m = round(float(np.clip(raw_m, 0.35 * known_road_width_m, 1.75 * known_road_width_m)), 1)
+                    if is_clipped:
+                        width_m = round(float(known_road_width_m), 1)
+                    else:
+                        exp_w = _expected_width_px(cy)
+                        raw_m = known_road_width_m * (width_px / exp_w)
+                        width_m = round(float(np.clip(raw_m, 0.50 * known_road_width_m, 1.50 * known_road_width_m)), 1)
+                        unclipped_widths_m.append(width_m)
+                        unclipped_callouts.append((idx, (s, cy), (e, cy), width_m))
                 else:
                     width_m = round(width_px * m_per_px, 1)
-                measured_widths_m.append(width_m)
-                if not is_clipped:
-                    unclipped_widths_m.append(width_m)
-                point_widths_m.append(known_road_width_m if (is_perspective and is_clipped) else width_m)
-                if idx in sample_indices:
-                    width_callouts.append(((s, cy), (e, cy), width_m))
+                    flat_widths_m.append(width_m)
+                    if not is_clipped:
+                        unclipped_widths_m.append(width_m)
+                    all_callouts.append((idx, (s, cy), (e, cy), width_m))
+                point_widths_m.append(width_m)
             else:
                 point_widths_m.append(known_road_width_m)
         else:
             s, e, width_px = _contiguous_span(binary_mask[:, cx], anchor=cy)
             if width_px > 5:
                 width_m = round(width_px * m_per_px, 1)
-                measured_widths_m.append(width_m)
+                flat_widths_m.append(width_m)
                 unclipped_widths_m.append(width_m)
                 point_widths_m.append(width_m)
-                if idx in sample_indices:
-                    width_callouts.append(((cx, s), (cx, e), width_m))
+                all_callouts.append((idx, (cx, s), (cx, e), width_m))
             else:
                 point_widths_m.append(known_road_width_m)
 
-    active_widths_m = unclipped_widths_m if len(unclipped_widths_m) >= 4 else measured_widths_m
-    if not active_widths_m:
-        active_widths_m = [known_road_width_m]
+    callout_pool = unclipped_callouts if (is_perspective and len(unclipped_callouts) >= 2) else all_callouts
+    if not callout_pool and is_vertical_corridor:
+        # Fallback if entire vertical road is edge-clipped
+        for f in (0.20, 0.50, 0.80):
+            idx = min(len(centerline) - 1, int(len(centerline) * f))
+            cx, cy = centerline[idx]
+            s, e, span_len = _contiguous_span(binary_mask[cy, :], anchor=cx)
+            if span_len > 5:
+                callout_pool.append((idx, (s, cy), (e, cy), point_widths_m[idx]))
+        width_callouts = [(p1, p2, wv) for _, p1, p2, wv in callout_pool]
+    else:
+        picks = sorted({0, len(callout_pool) // 2, max(0, len(callout_pool) - 1)}) if callout_pool else []
+        width_callouts = [(callout_pool[p][1], callout_pool[p][2], callout_pool[p][3]) for p in picks]
 
-    avg_width_m = round(float(np.median(active_widths_m) if is_perspective else np.mean(active_widths_m)), 1)
+    if is_perspective:
+        active_widths_m = unclipped_widths_m if len(unclipped_widths_m) >= 2 else [known_road_width_m]
+        avg_width_m = round(float(np.median(active_widths_m)), 1)
+    else:
+        active_widths_m = unclipped_widths_m if len(unclipped_widths_m) >= 4 else (flat_widths_m or [known_road_width_m])
+        avg_width_m = round(float(np.mean(active_widths_m)), 1)
+
     min_width_m = round(float(np.min(active_widths_m)), 1)
     max_width_m = round(float(np.max(active_widths_m)), 1)
 
