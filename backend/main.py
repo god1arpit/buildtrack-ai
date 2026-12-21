@@ -22,7 +22,7 @@ from datetime import datetime, date, timedelta
 from typing import List, Optional
 
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, status, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -53,6 +53,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Road-Coverage-Pct"],
 )
 
 
@@ -291,6 +292,43 @@ async def road_mask_preview(request: Request, file: UploadFile = File(...)):
         "threshold": result_data["threshold"],
         "notice": "Road area detected in this frame; this is not construction completion progress.",
     }
+
+
+@app.post("/api/road-mask-live")
+async def road_mask_live_frame(file: UploadFile = File(...)):
+    """Return an in-memory YOLO road overlay for one frame from a live camera."""
+    file_ext = os.path.splitext(file.filename or "")[1].lower()
+    if file_ext not in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+        raise HTTPException(status_code=415, detail="Live road preview accepts image frames only.")
+
+    payload = await file.read(3 * 1024 * 1024 + 1)
+    if len(payload) > 3 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Live camera frame is too large.")
+    frame = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise HTTPException(status_code=422, detail="The live camera frame could not be decoded.")
+
+    height, width = frame.shape[:2]
+    if max(height, width) > 960:
+        scale = 960 / float(max(height, width))
+        frame = cv2.resize(frame, (int(width * scale), int(height * scale)), interpolation=cv2.INTER_AREA)
+    mask = vision_pipeline.segment_road_mask(frame, threshold=0.58)
+    overlay = frame.copy()
+    tint = np.zeros_like(frame)
+    tint[:] = (45, 190, 110)
+    blended = cv2.addWeighted(frame, 0.58, tint, 0.42, 0)
+    overlay[mask] = blended[mask]
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(overlay, contours, -1, (80, 255, 160), max(1, frame.shape[1] // 500), cv2.LINE_AA)
+    ok, encoded = cv2.imencode(".jpg", overlay, [cv2.IMWRITE_JPEG_QUALITY, 78])
+    if not ok:
+        raise HTTPException(status_code=500, detail="Could not encode the live road preview.")
+    coverage_pct = round(float(mask.mean() * 100), 1)
+    return Response(
+        content=encoded.tobytes(),
+        media_type="image/jpeg",
+        headers={"X-Road-Coverage-Pct": str(coverage_pct), "Cache-Control": "no-store"},
+    )
 
 # -------------------------------------------------------------
 # PYDANTIC SCHEMAS

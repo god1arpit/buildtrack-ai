@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import api, { measureRoadUnderConstruction, getAiApiBaseUrl, resolveMediaUrl } from "../../api/api";
 import { compressImageForUpload } from "../../utils/imageCompressor";
+import LiveRoadCamera from "../../components/LiveRoadCamera";
 import { useAuth } from "../../context/AuthContext";
 import {
   Camera,
@@ -130,9 +131,10 @@ export const SupervisorAIWorkflow = () => {
     }
   };
 
-  const handleRunInference = async (e) => {
-    e.preventDefault();
-    if (!selectedFile) {
+  const handleRunInference = async (e, overrideFile = null) => {
+    if (e?.preventDefault) e.preventDefault();
+    const fileToAnalyze = overrideFile || selectedFile;
+    if (!fileToAnalyze) {
       setError("Please select or upload an image file first.");
       return;
     }
@@ -142,9 +144,9 @@ export const SupervisorAIWorkflow = () => {
       setError(null);
       setSyncedSuccess(false);
 
-      const file = selectedFile.type?.startsWith("video/")
-        ? selectedFile
-        : await compressImageForUpload(selectedFile);
+      const file = fileToAnalyze.type?.startsWith("video/")
+        ? fileToAnalyze
+        : await compressImageForUpload(fileToAnalyze);
       const formData = new FormData();
       formData.append("file", file);
       formData.append("known_road_width_m", (knownRoadWidth || 7.0).toString());
@@ -369,6 +371,17 @@ export const SupervisorAIWorkflow = () => {
                 />
               </label>
             </div>
+
+            <LiveRoadCamera
+              compact
+              onRecorded={(file) => {
+                setSelectedFile(file);
+                setPreviewUrl(URL.createObjectURL(file));
+                setCvResult(null);
+                setError(null);
+                handleRunInference(null, file);
+              }}
+            />
 
             {/* Quick Presets */}
             <div>

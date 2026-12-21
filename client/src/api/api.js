@@ -260,6 +260,19 @@ export const previewRoadMask = async (file) => {
   return res.data;
 };
 
+export const previewLiveRoadFrame = async (file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await aiApi.post("/road-mask-live", formData, {
+    responseType: "blob",
+    timeout: 30000,
+  });
+  return {
+    image: res.data,
+    roadCoveragePct: Number(res.headers["x-road-coverage-pct"] || 0),
+  };
+};
+
 export const measureRoadUnderConstruction = async (formData, retryCount = 2) => {
   try {
     const res = await aiApi.post("/road-measure", formData, {

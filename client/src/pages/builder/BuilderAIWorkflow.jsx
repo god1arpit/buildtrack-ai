@@ -13,6 +13,7 @@ import api, {
   isMediaVideo
 } from "../../api/api";
 import { compressImageForUpload } from "../../utils/imageCompressor";
+import LiveRoadCamera from "../../components/LiveRoadCamera";
 import {
   Compass,
   Layers,
@@ -753,6 +754,16 @@ export const BuilderAIWorkflow = () => {
                   />
                 </label>
               </div>
+
+              <LiveRoadCamera
+                compact
+                onRecorded={(file) => {
+                  setMeasureFile(file);
+                  setMeasurePreview(URL.createObjectURL(file));
+                  setMeasureError(null);
+                  handleRunMeasurement(file);
+                }}
+              />
 
               {/* Quick Drone Test Presets */}
               <div>
