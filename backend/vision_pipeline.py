@@ -13,7 +13,6 @@ from typing import Dict, Any, Optional
 import cv2
 import numpy as np
 import torch
-import segmentation_models_pytorch as smp
 
 from road_measurement import measure_road_and_annotate
 
@@ -46,7 +45,77 @@ class RoadVisionPipeline:
         }
         self.device = torch.device("cpu")
         self.model = None
+        self.yolo_model = None
+        self.yolo_load_attempted = False
         # Model is loaded lazily on first inference request to keep startup RAM < 50MB
+
+    def _load_yolo_model(self):
+        """Load a pretrained semantic YOLO model; its class map includes road pixels."""
+        if self.yolo_model is not None or self.yolo_load_attempted:
+            return
+        self.yolo_load_attempted = True
+        model_ref = os.environ.get(
+            "BUILDTRACK_ROAD_YOLO_MODEL",
+            os.path.join(os.path.dirname(__file__), "models", "yolo26n-sem.pt"),
+        )
+        try:
+            from ultralytics import YOLO
+
+            self.yolo_model = YOLO(model_ref, task="semantic")
+            logging.info("RoadVisionPipeline: loaded YOLO semantic model from %s", model_ref)
+        except Exception as e:
+            logging.warning("YOLO road model unavailable (%s); trying the existing U-Net checkpoint.", e)
+
+    @staticmethod
+    def _road_class_id(model) -> int:
+        names = getattr(model, "names", {})
+        items = names.items() if isinstance(names, dict) else enumerate(names)
+        for class_id, name in items:
+            if str(name).strip().lower() in {"road", "drivable area", "drivable_area"}:
+                return int(class_id)
+        # Ultralytics' Cityscapes semantic model uses class 0 for road.
+        return int(os.environ.get("BUILDTRACK_ROAD_YOLO_CLASS_ID", "0"))
+
+    def _segment_with_yolo(self, img: np.ndarray) -> Optional[np.ndarray]:
+        self._load_yolo_model()
+        if self.yolo_model is None:
+            return None
+        try:
+            result = self.yolo_model.predict(
+                source=img,
+                imgsz=int(os.environ.get("BUILDTRACK_ROAD_YOLO_IMGSZ", "640")),
+                device="cpu",
+                verbose=False,
+            )[0]
+            semantic_mask = getattr(result, "semantic_mask", None)
+            if semantic_mask is None:
+                raise RuntimeError("YOLO model did not return a semantic mask")
+            class_map = semantic_mask.data
+            if hasattr(class_map, "cpu"):
+                class_map = class_map.cpu().numpy()
+            class_map = np.asarray(class_map)
+            if class_map.ndim == 3:
+                class_map = class_map[0]
+            road_mask = (class_map == self._road_class_id(self.yolo_model)).astype(np.uint8)
+            h, w = img.shape[:2]
+            if road_mask.shape != (h, w):
+                road_mask = cv2.resize(road_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+            if not np.any(road_mask):
+                return None
+
+            close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+            open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            road_mask = cv2.morphologyEx(road_mask, cv2.MORPH_CLOSE, close_kernel)
+            road_mask = cv2.morphologyEx(road_mask, cv2.MORPH_OPEN, open_kernel)
+            num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(road_mask, connectivity=8)
+            if num_labels > 1:
+                largest_idx = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+                road_mask = (labels == largest_idx).astype(np.uint8)
+            return road_mask.astype(bool)
+        except Exception as e:
+            logging.warning("YOLO road segmentation failed; trying the existing U-Net checkpoint: %s", e)
+            self.yolo_model = None
+            return None
 
     def _load_trained_model(self):
         """Load trained ResNet18 U-Net road segmentation checkpoint."""
@@ -75,6 +144,7 @@ class RoadVisionPipeline:
             return
 
         try:
+            import segmentation_models_pytorch as smp
             with torch.inference_mode():
                 checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
                 model = smp.Unet(
@@ -102,6 +172,10 @@ class RoadVisionPipeline:
         - Dynamic thresholding to adapt to daylight/shadow contrast
         - Morphological closing to keep asphalt and subgrade unified
         """
+        yolo_mask = self._segment_with_yolo(img)
+        if yolo_mask is not None and np.count_nonzero(yolo_mask) > (img.shape[0] * img.shape[1] * 0.01):
+            return yolo_mask
+
         if self.model is None:
             self._load_trained_model()
         """

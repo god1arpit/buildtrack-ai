@@ -86,7 +86,7 @@ Road measurement forecasts apply to the visible corridor in the uploaded image a
 
 ### Trained Road Mask Preview
 
-The Builder AI workflow's **Preview Road Mask** action uses the stable checkpoint at `backend/models/road_boundary_mapillary_best.pth`. The inference runtime needs PyTorch and `segmentation-models-pytorch`; this workspace runs it from the root `.venv-roadtrain` environment. If the inference environment or checkpoint is stored elsewhere, set `BUILDTRACK_ROAD_MODEL_PYTHON` and `BUILDTRACK_ROAD_MODEL_CHECKPOINT` before starting FastAPI. The preview reports the share of pixels marked as road in one frame; it is not a project completion estimate and is still experimental.
+The Builder AI workflow and photo/video processing use Ultralytics YOLO26n semantic segmentation (`backend/models/yolo26n-sem.pt`) for pixel-level road masks. The pretrained model is trained on Cityscapes, so rural gravel and construction roads may still need local fine-tuning. `BUILDTRACK_ROAD_YOLO_MODEL` can point to another semantic YOLO checkpoint. If YOLO cannot load, the existing local U-Net checkpoint is used as a fallback. The runtime needs PyTorch, OpenCV, `segmentation-models-pytorch`, and `ultralytics`; start FastAPI with the backend environment created from `backend/requirements.txt`. If the inference environment or U-Net checkpoint is stored elsewhere, set `BUILDTRACK_ROAD_MODEL_PYTHON` and `BUILDTRACK_ROAD_MODEL_CHECKPOINT` before starting FastAPI. The preview reports the share of pixels marked as road in one frame; it is not a project completion estimate. Ultralytics is AGPL-3.0 licensed; review that license before distributing BuildTrack as a closed-source commercial product.
 
 ---
 

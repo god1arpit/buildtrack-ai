@@ -192,11 +192,15 @@ def health_check():
 
 @app.get("/api/version")
 def version_check():
+    yolo_ref = os.environ.get(
+        "BUILDTRACK_ROAD_YOLO_MODEL",
+        os.path.join(os.path.dirname(__file__), "models", "yolo26n-sem.pt"),
+    )
     return {
         "version": app.version,
-        "commit": "gravel-experiment-20261108",
+        "commit": "yolo26n-sem-v1",
         "service": "BuildTrack AI Vision API",
-        "active_model": "road_boundary_gravel_experiment_20261108.pth",
+        "active_model": os.path.basename(yolo_ref),
         "pytorch_threads": 1,
         "memory_ceiling_mb": 512
     }
@@ -225,6 +229,10 @@ async def road_mask_preview(request: Request, file: UploadFile = File(...)):
     )
     if not os.path.isfile(checkpoint_path):
         raise HTTPException(status_code=503, detail="The stable road model checkpoint is missing.")
+    yolo_model = os.environ.get(
+        "BUILDTRACK_ROAD_YOLO_MODEL",
+        os.path.join(os.path.dirname(__file__), "models", "yolo26n-sem.pt"),
+    )
 
     request_id = str(uuid.uuid4())
     raw_path = os.path.join(UPLOAD_DIR, f"{request_id}_model_input{file_ext}")
@@ -239,6 +247,7 @@ async def road_mask_preview(request: Request, file: UploadFile = File(...)):
         "--image", raw_path,
         "--output", preview_path,
         "--checkpoint", checkpoint_path,
+        "--model", yolo_model,
     ]
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0

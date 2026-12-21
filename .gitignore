@@ -32,6 +32,7 @@ client/.gradle/
 !backend/models/road_boundary_best.pth
 !backend/models/road_boundary_gravel_candidate.pth
 !backend/models/road_boundary_gravel_experiment_20261108.pth
+!backend/models/yolo26n-sem.pt
 data/
 **/data/
 
