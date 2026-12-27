@@ -9,6 +9,8 @@ import api, {
   fetchAIPrediction,
   fetchAIReports,
   createAIReport,
+  getCalibrationOptions,
+  calculateGsd,
   resolveMediaUrl,
   isMediaVideo
 } from "../../api/api";
@@ -214,9 +216,69 @@ export const BuilderAIWorkflow = () => {
   const [measurePreview, setMeasurePreview] = useState(null);
   const [knownRoadWidth, setKnownRoadWidth] = useState(7.0);
   const [customGsd, setCustomGsd] = useState("");
+  const [showDroneCalc, setShowDroneCalc] = useState(false);
+  const [droneOptions, setDroneOptions] = useState({
+    "DJI Mini 3 Pro": { w: 6.17, h: 4.55, f: 2.4, img_w: 4000, img_h: 3000 },
+    "DJI Air 3": { w: 13.2, h: 8.8, f: 3.4, img_w: 5472, img_h: 3648 },
+    "DJI Mavic 3": { w: 13.2, h: 8.8, f: 4.7, img_w: 5280, img_h: 3520 },
+    "DJI Phantom 4 Pro V2": { w: 13.2, h: 8.8, f: 8.8, img_w: 4000, img_h: 3000 },
+    "DJI Mini 2": { w: 6.17, h: 4.55, f: 2.4, img_w: 4000, img_h: 3000 },
+  });
+  const [droneOptionsLoaded, setDroneOptionsLoaded] = useState(false);
+  const [selectedDrone, setSelectedDrone] = useState("DJI Mini 3 Pro");
+  const [droneAltitude, setDroneAltitude] = useState("50");
+  const [calcGsdStatus, setCalcGsdStatus] = useState(null);
   const [isMeasuring, setIsMeasuring] = useState(false);
   const [measureResult, setMeasureResult] = useState(null);
   const [measureError, setMeasureError] = useState(null);
+
+  const handleToggleDroneCalc = async () => {
+    const nextOpen = !showDroneCalc;
+    setShowDroneCalc(nextOpen);
+    if (nextOpen && !droneOptionsLoaded) {
+      try {
+        const res = await getCalibrationOptions();
+        if (res?.drone_specs && Object.keys(res.drone_specs).length > 0) {
+          setDroneOptions(res.drone_specs);
+          if (!res.drone_specs[selectedDrone]) {
+            setSelectedDrone(Object.keys(res.drone_specs)[0]);
+          }
+        }
+        setDroneOptionsLoaded(true);
+      } catch {
+        // Keep built-in fallback drone specs if backend hasn't synced yet
+      }
+    }
+  };
+
+  const handleApplyDroneGsd = async () => {
+    const alt = parseFloat(droneAltitude);
+    const specs = droneOptions[selectedDrone];
+    if (!specs || !Number.isFinite(alt) || alt <= 0) {
+      setCalcGsdStatus("Enter a valid altitude (> 0 m)");
+      return;
+    }
+    try {
+      const res = await calculateGsd({
+        altitude_m: alt,
+        sensor_width_mm: specs.w,
+        sensor_height_mm: specs.h,
+        focal_length_mm: specs.f,
+        image_width_px: specs.img_w,
+        image_height_px: specs.img_h,
+      });
+      const cmPerPx = Number(res.gsd_cm_per_px);
+      setCustomGsd(cmPerPx.toFixed(2));
+      setCalcGsdStatus(
+        `${cmPerPx.toFixed(2)} cm/px (coverage ~${Math.round(res.ground_coverage_m)}m x ${Math.round(res.ground_coverage_h)}m)`
+      );
+    } catch {
+      const gsdM = (alt * specs.w) / (specs.f * specs.img_w);
+      const cmPerPx = gsdM * 100;
+      setCustomGsd(cmPerPx.toFixed(2));
+      setCalcGsdStatus(`${cmPerPx.toFixed(2)} cm/px (calculated locally)`);
+    }
+  };
 
   const measurePresets = [
     {
@@ -710,10 +772,19 @@ export const BuilderAIWorkflow = () => {
               </div>
 
               {/* Optional GSD Input */}
-              <div className="pt-1">
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                  Orthomosaic GSD (cm/px - optional; top-down orthorectified images only)
-                </label>
+              <div className="pt-1 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-zinc-300">
+                    Orthomosaic GSD (cm/px - optional; top-down orthorectified images only)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleToggleDroneCalc}
+                    className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap"
+                  >
+                    {showDroneCalc ? "Hide Drone Calc" : "Calculate from Drone"}
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
@@ -725,6 +796,50 @@ export const BuilderAIWorkflow = () => {
                   />
                   <span className="text-xs text-zinc-400 whitespace-nowrap">cm / px</span>
                 </div>
+
+                {showDroneCalc && (
+                  <div className="bg-zinc-950/80 border border-zinc-800 rounded-xl p-3 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-zinc-400 mb-1">Drone Model</label>
+                        <select
+                          value={selectedDrone}
+                          onChange={(e) => setSelectedDrone(e.target.value)}
+                          className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-zinc-500"
+                        >
+                          {Object.keys(droneOptions).map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-zinc-400 mb-1">Flight Altitude (m)</label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={droneAltitude}
+                          onChange={(e) => setDroneAltitude(e.target.value)}
+                          className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-zinc-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-zinc-400">
+                        {calcGsdStatus || "Computes nadir GSD from drone camera & altitude"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleApplyDroneGsd}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 text-xs font-semibold whitespace-nowrap"
+                      >
+                        Apply GSD
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Media Selection */}

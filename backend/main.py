@@ -27,7 +27,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from passlib.hash import bcrypt
+import bcrypt as _bcrypt
+
+def _hash_password(password: str) -> str:
+    pw_bytes = password.encode("utf-8")[:72]
+    return _bcrypt.hashpw(pw_bytes, _bcrypt.gensalt()).decode("utf-8")
+
+def _verify_password(password: str, password_hash: str) -> bool:
+    if not password_hash:
+        return False
+    pw_bytes = password.encode("utf-8")[:72]
+    try:
+        return _bcrypt.checkpw(pw_bytes, password_hash.encode("utf-8"))
+    except ValueError:
+        return False
 
 from database import engine, get_db, init_db
 from models import (
@@ -36,6 +49,7 @@ from models import (
 )
 from vision_pipeline import vision_pipeline
 from prediction_engine import prediction_engine
+from calibration_utils import calculate_gsd, COMMON_DRONES, CameraSpecs, get_calibration_result
 
 # Initialize Database Schema
 init_db()
@@ -337,7 +351,18 @@ class UserCreate(BaseModel):
     name: str
     email: str
     password: str
-    role: Optional[str] = "Project Manager"
+    # Accepted for compatibility; public registration always creates role="Worker".
+    role: Optional[str] = None
+    skill: Optional[str] = "Helper"
+    phone: Optional[str] = None
+
+class GsdCalibrationRequest(BaseModel):
+    altitude_m: float
+    sensor_width_mm: float
+    sensor_height_mm: float
+    focal_length_mm: float
+    image_width_px: int
+    image_height_px: int
 
 class UserLogin(BaseModel):
     email: str
@@ -358,13 +383,15 @@ def register_user(payload: UserCreate, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == payload.email.lower()).first()
     if existing:
         raise HTTPException(status_code=400, detail="User with this email already exists")
-    
-    hashed = bcrypt.hash(payload.password)
+
+    hashed = _hash_password(payload.password)
     user = User(
         name=payload.name,
         email=payload.email.lower(),
         password_hash=hashed,
-        role=payload.role
+        role="Worker",
+        skill=payload.skill or "Helper",
+        phone=payload.phone,
     )
     db.add(user)
     db.commit()
@@ -381,7 +408,7 @@ def register_user(payload: UserCreate, db: Session = Depends(get_db)):
 @app.post("/api/auth/login")
 def login_user(payload: UserLogin, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == payload.email.lower()).first()
-    if not user or not bcrypt.verify(payload.password, user.password_hash):
+    if not user or not _verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     return {
@@ -624,6 +651,49 @@ async def upload_and_process_media(
 
 
 # -------------------------------------------------------------
+# CALIBRATION APIS
+# -------------------------------------------------------------
+@app.get("/api/calibration-options")
+def get_calibration_options():
+    return {
+        "drones": list(COMMON_DRONES.keys()),
+        "drone_specs": {
+            name: {
+                "w": specs.sensor_width_mm,
+                "h": specs.sensor_height_mm,
+                "f": specs.focal_length_mm,
+                "img_w": specs.image_width_px,
+                "img_h": specs.image_height_px,
+            }
+            for name, specs in COMMON_DRONES.items()
+        },
+    }
+
+
+@app.post("/api/calibrate-gsd")
+async def calibrate_gsd(payload: GsdCalibrationRequest):
+    try:
+        result = get_calibration_result(
+            payload.altitude_m,
+            CameraSpecs(
+                sensor_width_mm=payload.sensor_width_mm,
+                sensor_height_mm=payload.sensor_height_mm,
+                focal_length_mm=payload.focal_length_mm,
+                image_width_px=payload.image_width_px,
+                image_height_px=payload.image_height_px,
+            ),
+        )
+        return {
+            "gsd_m_per_px": round(result.gsd_m_per_px, 6),
+            "gsd_cm_per_px": round(result.gsd_cm_per_px, 3),
+            "ground_coverage_m": round(result.ground_coverage_m, 2),
+            "ground_coverage_h": round(result.ground_coverage_h, 2),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+# -------------------------------------------------------------
 # DEDICATED ROAD MEASUREMENT API
 # -------------------------------------------------------------
 @app.post("/api/road-measure")
@@ -744,7 +814,12 @@ async def measure_road_endpoint(
             "calibration": {
                 "known_road_width_m": width_m,
                 "gsd_m_per_px": gsd_val,
-                "effective_gsd_cm": meas.get("gsd_cm_per_px")
+                "effective_gsd_cm": meas.get("gsd_cm_per_px"),
+                "accuracy_note": (
+                    "Calibrated using user-provided Drone/Orthomosaic GSD"
+                    if gsd_val and gsd_val > 0
+                    else "Measurements accurate if actual road width matches known_road_width_m or drone GSD is provided"
+                )
             }
         }
     except HTTPException:

@@ -11,7 +11,9 @@ class User(Base):
     name = Column(String(255), nullable=False)
     email = Column(String(255), unique=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(50), default="Project Manager") # Project Manager, Site Engineer, Contractor, Admin
+    role = Column(String(50), default="Worker")  # Worker, Supervisor, Builder
+    skill = Column(String(100), default="Helper")
+    phone = Column(String(50))
     created_at = Column(DateTime, default=datetime.utcnow)
 
 class Project(Base):

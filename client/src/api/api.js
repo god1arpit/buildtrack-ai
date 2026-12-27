@@ -326,4 +326,15 @@ export const createAIReport = async (projectId = "default", payload = {}) => {
   return res.data;
 };
 
+// Drone GSD calibration helpers
+export const getCalibrationOptions = async () => {
+  const res = await aiApi.get("/calibration-options");
+  return res.data;
+};
+
+export const calculateGsd = async (params) => {
+  const res = await aiApi.post("/calibrate-gsd", params);
+  return res.data;
+};
+
 export default api;
