@@ -113,16 +113,16 @@ export const BuilderAIWorkflow = () => {
       <div className="bg-zinc-900 rounded-[2.5rem] p-4 border border-zinc-800 shadow-2xl space-y-4">
         <label className="relative overflow-hidden flex flex-col items-center justify-center py-20 border-2 border-dashed border-zinc-800 rounded-[2rem] cursor-pointer hover:border-zinc-600 transition hover:bg-zinc-800/20 group">
           {measureResult ? (
-             <img src={resolveMediaUrl(measureResult.processed_image_url)} className="absolute inset-0 w-full h-full object-cover opacity-60" alt="Scan Result" />
+             <img src={resolveMediaUrl(measureResult.processed_image_url)} className="absolute inset-0 w-full h-full object-contain" alt="Scan Result" />
           ) : (
              <UploadCloud className="w-12 h-12 text-zinc-700 group-hover:text-zinc-500 transition mb-3" />
           )}
 
-          <div className="relative z-10 text-center">
+          <div className="relative z-10 text-center bg-zinc-900/60 backdrop-blur-sm px-4 py-2 rounded-2xl">
             <span className="text-sm font-black text-white tracking-tight">
               {isProcessing ? "Analyzing..." : measureResult ? "Scan Complete" : "Tap to Scan Road"}
             </span>
-            {!measureResult && <p className="text-[10px] text-zinc-600 font-bold uppercase mt-1">Upload site footage</p>}
+            {!measureResult && <p className="text-[10px] text-zinc-300 font-bold uppercase mt-1">Upload site footage</p>}
           </div>
 
           <input type="file" className="hidden" onChange={(e) => handleRunMeasurement(e.target.files[0])} />
